@@ -3,7 +3,6 @@ import { createServerClient } from '@/lib/supabase'
 import { sendReminderEmail } from '@/lib/email'
 
 const SEND_DELAY_MS = 600
-
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 
 export async function POST(req: NextRequest) {
@@ -13,21 +12,25 @@ export async function POST(req: NextRequest) {
   }
 
   let onlyEmails: string[] | null = null
+  let force = false
   try {
     const body = await req.json()
     if (Array.isArray(body?.emails) && body.emails.length > 0) {
       onlyEmails = body.emails.map((e: string) => e.trim().toLowerCase())
     }
+    if (body?.force === true) force = true
   } catch {}
 
   const supabase = createServerClient()
   let query = supabase
     .from('rsvps')
-    .select('name, email, adult_count, child_count, guest_count')
+    .select('id, name, email, adult_count, child_count, guest_count, reminder_sent_at')
     .eq('status', 'attending')
 
   if (onlyEmails) {
     query = query.in('email', onlyEmails)
+  } else if (!force) {
+    query = query.is('reminder_sent_at', null)
   }
 
   const { data, error } = await query
@@ -48,6 +51,10 @@ export async function POST(req: NextRequest) {
         adult_count: r.adult_count ?? r.guest_count ?? 1,
         child_count: r.child_count ?? 0,
       })
+      await supabase
+        .from('rsvps')
+        .update({ reminder_sent_at: new Date().toISOString() })
+        .eq('id', r.id)
       results.push({ email: r.email!, name: r.name, ok: true })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)

@@ -9,6 +9,7 @@ export type Rsvp = {
   child_count: number
   email: string | null
   note: string | null
+  reminder_sent_at: string | null
   created_at: string
   updated_at: string
 }

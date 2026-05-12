@@ -11,17 +11,18 @@ const ORANGE_MAIN = '#E8914F'
 const TEXT_DARK = '#2D3A28'
 const TEXT_MED = '#4A5A42'
 
-type SortKey = 'name' | 'status' | 'adult_count' | 'child_count' | 'email' | 'note' | 'created_at'
+type SortKey = 'name' | 'status' | 'adult_count' | 'child_count' | 'email' | 'note' | 'reminder_sent_at' | 'created_at'
 type SortDir = 'asc' | 'desc'
 
 const COL_LABELS: { key: SortKey; label: string; width?: string }[] = [
-  { key: 'name',        label: 'Name',      width: '17%' },
-  { key: 'status',      label: 'Status',    width: '11%' },
-  { key: 'adult_count', label: 'Adults',    width: '7%'  },
-  { key: 'child_count', label: 'Kids',      width: '6%'  },
-  { key: 'email',       label: 'Email',     width: '19%' },
-  { key: 'note',        label: 'Note',      width: '19%' },
-  { key: 'created_at',  label: 'Submitted', width: '14%' },
+  { key: 'name',             label: 'Name',      width: '15%' },
+  { key: 'status',           label: 'Status',    width: '10%' },
+  { key: 'adult_count',      label: 'Adults',    width: '6%'  },
+  { key: 'child_count',      label: 'Kids',      width: '5%'  },
+  { key: 'email',            label: 'Email',     width: '18%' },
+  { key: 'note',             label: 'Note',      width: '16%' },
+  { key: 'reminder_sent_at', label: 'Reminded',  width: '9%'  },
+  { key: 'created_at',       label: 'Submitted', width: '13%' },
 ]
 
 function Stat({ label, value, accent }: { label: string; value: number | string; accent?: boolean }) {
@@ -112,6 +113,7 @@ export default function AdminDashboard() {
   const attending = rsvps.filter(r => r.status === 'attending')
   const declined  = rsvps.filter(r => r.status === 'declined')
   const totalGuests = attending.reduce((s, r) => s + r.guest_count, 0)
+  const pendingReminders = attending.filter(r => r.email?.trim() && !r.reminder_sent_at).length
 
   const exportCSV = () => {
     const headers = ['Name', 'Status', 'Adults', 'Children', 'Email', 'Note', 'Submitted At']
@@ -147,17 +149,15 @@ export default function AdminDashboard() {
 
   const sendReminders = async (emails?: string[]) => {
     const isRetry = !!emails
-    const targets = isRetry
-      ? emails!.length
-      : attending.filter(r => r.email?.trim()).length
+    const targets = isRetry ? emails!.length : pendingReminders
 
     if (targets === 0) {
-      alert('No recipients.')
+      alert('Everyone attending has already received a reminder. 🎉')
       return
     }
     const prompt = isRetry
       ? `Retry sending reminder to ${targets} failed recipient${targets !== 1 ? 's' : ''}?`
-      : `Send reminder emails to ${targets} attending guest${targets !== 1 ? 's' : ''}?\n\n(~${Math.ceil(targets * 0.6)}s, rate-limited to avoid hitting Resend limits.)`
+      : `Send reminders to ${targets} guest${targets !== 1 ? 's' : ''} who haven't received one yet?\n\n(~${Math.ceil(targets * 0.6)}s, rate-limited.)`
     if (!confirm(prompt)) return
 
     setSendingReminders(true)
@@ -223,21 +223,29 @@ export default function AdminDashboard() {
           <div style={{ display: 'flex', gap: 8 }}>
             <button
               onClick={() => sendReminders()}
-              disabled={sendingReminders}
+              disabled={sendingReminders || pendingReminders === 0}
               style={{
                 fontFamily: "'Cormorant Garamond', serif",
                 fontSize: 13, fontWeight: 600, letterSpacing: '1.5px',
                 textTransform: 'uppercase', padding: '9px 18px',
-                border: `2px solid ${ORANGE_MAIN}`,
-                background: sendingReminders ? SAGE_LIGHT : ORANGE_MAIN,
-                color: CREAM,
-                cursor: sendingReminders ? 'not-allowed' : 'pointer',
+                border: `2px solid ${pendingReminders === 0 ? SAGE_LIGHT : ORANGE_MAIN}`,
+                background: sendingReminders
+                  ? SAGE_LIGHT
+                  : pendingReminders === 0
+                    ? 'transparent'
+                    : ORANGE_MAIN,
+                color: pendingReminders === 0 ? TEXT_MED : CREAM,
+                cursor: sendingReminders || pendingReminders === 0 ? 'not-allowed' : 'pointer',
                 borderRadius: 4,
                 transition: 'all 0.2s',
                 opacity: sendingReminders ? 0.7 : 1,
               }}
             >
-              {sendingReminders ? 'Sending…' : 'Send Reminders'}
+              {sendingReminders
+                ? 'Sending…'
+                : pendingReminders === 0
+                  ? 'All Reminded ✓'
+                  : `Send ${pendingReminders} Reminder${pendingReminders !== 1 ? 's' : ''}`}
             </button>
             <button
               onClick={exportCSV}
@@ -473,6 +481,20 @@ export default function AdminDashboard() {
                       </td>
                       <td style={{ padding: '12px 14px', color: TEXT_MED, fontStyle: r.note ? 'normal' : 'italic', fontSize: 14 }}>
                         {r.note || <span style={{ opacity: 0.4 }}>—</span>}
+                      </td>
+                      <td style={{ padding: '12px 14px', textAlign: 'center', fontSize: 14, whiteSpace: 'nowrap' }}>
+                        {r.status !== 'attending' ? (
+                          <span style={{ opacity: 0.3 }}>—</span>
+                        ) : r.reminder_sent_at ? (
+                          <span
+                            title={new Date(r.reminder_sent_at).toLocaleString()}
+                            style={{ color: '#3A7A34', fontWeight: 700 }}
+                          >
+                            ✓
+                          </span>
+                        ) : (
+                          <span style={{ color: '#A03030', fontWeight: 700 }}>✗</span>
+                        )}
                       </td>
                       <td style={{ padding: '12px 14px', color: TEXT_MED, fontSize: 13, whiteSpace: 'nowrap' }}>
                         {new Date(r.created_at).toLocaleDateString('en-US', {
