@@ -60,6 +60,7 @@ export default function AdminDashboard() {
   const [sortDir, setSortDir] = useState<SortDir>('desc')
   const [lastUpdate, setLastUpdate] = useState<Date | null>(null)
   const [sendingReminders, setSendingReminders] = useState(false)
+  const [reminderResults, setReminderResults] = useState<{ email: string; name: string; ok: boolean; error?: string }[] | null>(null)
 
   const markUpdate = useCallback(() => setLastUpdate(new Date()), [])
 
@@ -144,24 +145,33 @@ export default function AdminDashboard() {
     setRsvps(prev => prev.filter(r => r.id !== id))
   }
 
-  const sendReminders = async () => {
-    const attendingWithEmail = attending.filter(r => r.email?.trim())
-    if (attendingWithEmail.length === 0) {
-      alert('No attending guests with email addresses.')
+  const sendReminders = async (emails?: string[]) => {
+    const isRetry = !!emails
+    const targets = isRetry
+      ? emails!.length
+      : attending.filter(r => r.email?.trim()).length
+
+    if (targets === 0) {
+      alert('No recipients.')
       return
     }
-    if (!confirm(`Send reminder emails to ${attendingWithEmail.length} attending guest${attendingWithEmail.length !== 1 ? 's' : ''}?`)) return
+    const prompt = isRetry
+      ? `Retry sending reminder to ${targets} failed recipient${targets !== 1 ? 's' : ''}?`
+      : `Send reminder emails to ${targets} attending guest${targets !== 1 ? 's' : ''}?\n\n(~${Math.ceil(targets * 0.6)}s, rate-limited to avoid hitting Resend limits.)`
+    if (!confirm(prompt)) return
 
     setSendingReminders(true)
     try {
-      const res = await fetch('/api/admin/remind', { method: 'POST' })
+      const res = await fetch('/api/admin/remind', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(emails ? { emails } : {}),
+      })
       const data = await res.json()
       if (!res.ok) {
         alert(`Failed: ${data.error ?? 'Unknown error'}`)
       } else {
-        const skipMsg = data.skipped ? ` (${data.skipped} skipped — no email)` : ''
-        const failMsg = data.failed ? `, ${data.failed} failed` : ''
-        alert(`Sent ${data.sent} reminder${data.sent !== 1 ? 's' : ''}${failMsg}${skipMsg}.`)
+        setReminderResults(data.results ?? [])
       }
     } catch (err) {
       alert(`Failed: ${err instanceof Error ? err.message : String(err)}`)
@@ -212,7 +222,7 @@ export default function AdminDashboard() {
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button
-              onClick={sendReminders}
+              onClick={() => sendReminders()}
               disabled={sendingReminders}
               style={{
                 fontFamily: "'Cormorant Garamond', serif",
@@ -256,6 +266,124 @@ export default function AdminDashboard() {
             </button>
           </div>
         </div>
+
+        {/* Reminder results panel */}
+        {reminderResults && (() => {
+          const successes = reminderResults.filter(r => r.ok)
+          const failures = reminderResults.filter(r => !r.ok)
+          return (
+            <div style={{
+              background: CREAM,
+              borderRadius: 12,
+              border: `1.5px solid ${failures.length ? '#E0B080' : SAGE_LIGHT}`,
+              padding: '18px 22px',
+              marginBottom: 20,
+              boxShadow: '0 2px 12px rgba(45,58,40,0.06)',
+            }}>
+              <div style={{
+                display: 'flex', justifyContent: 'space-between', alignItems: 'center',
+                marginBottom: 12, gap: 12, flexWrap: 'wrap',
+              }}>
+                <div style={{
+                  fontFamily: "'Playfair Display', serif",
+                  fontSize: 17, fontWeight: 700, color: TEXT_DARK,
+                }}>
+                  Reminder send results
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  {failures.length > 0 && (
+                    <button
+                      onClick={() => sendReminders(failures.map(f => f.email))}
+                      disabled={sendingReminders}
+                      style={{
+                        fontFamily: "'Cormorant Garamond', serif",
+                        fontSize: 12, fontWeight: 600, letterSpacing: '1px',
+                        textTransform: 'uppercase', padding: '6px 14px',
+                        border: `2px solid ${ORANGE_MAIN}`,
+                        background: ORANGE_MAIN, color: CREAM,
+                        cursor: sendingReminders ? 'not-allowed' : 'pointer',
+                        borderRadius: 4, opacity: sendingReminders ? 0.7 : 1,
+                      }}
+                    >
+                      Retry {failures.length} failed
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setReminderResults(null)}
+                    style={{
+                      fontFamily: "'Cormorant Garamond', serif",
+                      fontSize: 12, letterSpacing: '1px',
+                      textTransform: 'uppercase', padding: '6px 14px',
+                      border: `1.5px solid ${SAGE_LIGHT}`, background: 'transparent',
+                      color: TEXT_MED, cursor: 'pointer', borderRadius: 4,
+                    }}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+
+              <div style={{ display: 'flex', gap: 24, flexWrap: 'wrap' }}>
+                <div style={{ flex: '1 1 240px', minWidth: 240 }}>
+                  <div style={{
+                    fontSize: 12, letterSpacing: '1.5px', textTransform: 'uppercase',
+                    color: '#3A7A34', marginBottom: 8, fontWeight: 600,
+                  }}>
+                    ✓ Sent ({successes.length})
+                  </div>
+                  {successes.length === 0 ? (
+                    <div style={{ color: TEXT_MED, fontStyle: 'italic', fontSize: 14 }}>None</div>
+                  ) : (
+                    <ul style={{
+                      listStyle: 'none', padding: 0, margin: 0,
+                      maxHeight: 200, overflowY: 'auto',
+                      fontSize: 14, color: TEXT_DARK,
+                    }}>
+                      {successes.map(s => (
+                        <li key={s.email} style={{ padding: '3px 0', borderBottom: `1px solid ${SAGE_LIGHT}` }}>
+                          <span style={{ fontWeight: 500 }}>{s.name}</span>
+                          <span style={{ color: TEXT_MED, fontSize: 12, marginLeft: 8 }}>{s.email}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div style={{ flex: '1 1 240px', minWidth: 240 }}>
+                  <div style={{
+                    fontSize: 12, letterSpacing: '1.5px', textTransform: 'uppercase',
+                    color: failures.length ? '#A03030' : TEXT_MED, marginBottom: 8, fontWeight: 600,
+                  }}>
+                    ✗ Failed ({failures.length})
+                  </div>
+                  {failures.length === 0 ? (
+                    <div style={{ color: TEXT_MED, fontStyle: 'italic', fontSize: 14 }}>None 🎉</div>
+                  ) : (
+                    <ul style={{
+                      listStyle: 'none', padding: 0, margin: 0,
+                      maxHeight: 200, overflowY: 'auto',
+                      fontSize: 14, color: TEXT_DARK,
+                    }}>
+                      {failures.map(f => (
+                        <li key={f.email} style={{ padding: '4px 0', borderBottom: `1px solid ${SAGE_LIGHT}` }}>
+                          <div>
+                            <span style={{ fontWeight: 500 }}>{f.name}</span>
+                            <span style={{ color: TEXT_MED, fontSize: 12, marginLeft: 8 }}>{f.email}</span>
+                          </div>
+                          {f.error && (
+                            <div style={{ fontSize: 12, color: '#A03030', marginTop: 2, fontStyle: 'italic' }}>
+                              {f.error}
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </div>
+          )
+        })()}
 
         {/* Stats */}
         <div style={{ display: 'flex', gap: 12, marginBottom: 28, flexWrap: 'wrap' }}>
